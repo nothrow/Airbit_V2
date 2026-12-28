@@ -1,0 +1,14 @@
+{
+  "name": "airbit-extension",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "makecode build",
+    "simulator": "makecode build --java-script && makecode serve",
+    "test": "node --test tests/"
+  },
+  "devDependencies": {
+    "makecode": "1.3.6",
+    "typescript": "^5.9.0"
+  }
+}
