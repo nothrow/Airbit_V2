@@ -4,46 +4,115 @@
 
 Bloky pro dron **Air:bit 2** od MakeKit s micro:bitem **V2**.
 
-V dronu sedí **pilot**. Mnohokrát za sekundu hlídá, aby byl dron rovně a ve správné výšce.
-Tvůj program dron neřídí, jen pilotovi říká, co má dělat.
+V dronu sedí **pilot**. Mnohokrát za sekundu hlídá, aby byl dron rovně.
+Tvůj program rovnováhu neřeší, jen pilotovi říká, co má dělat.
 
-> **Novinka, která ještě neletěla.** Držení výšky je naladěné jen na počítačovém modelu.
+**Pilot nevidí výšku.** Deska ji nemá čím měřit. Ty určuješ *tah*: dron se zvedne asi při 50 až 60 %,
+s větším tahem stoupá a s menším klesá. Někdo ho musí pořád sledovat a tah upravovat, takže k létání
+potřebuješ dálkové ovládání: druhý micro:bit.
+
+> **Novinka, která ještě neletěla.** Všechno je naladěné jen na počítačovém modelu.
 > Nejdřív zkoušej bez vrtulí a potom s přivázaným dronem.
 
-## První let
+## Program pro dron
 
 ```blocks
-input.onButtonPressed(Button.A, function () {
-    basic.pause(3000)
-    airbit.takeOff(50)
-    airbit.waitUntilDone(8)
-    airbit.turn(AirbitTurn.Left, 90)
-    airbit.waitUntilDone(5)
-    airbit.land()
+radio.onReceivedString(function (order) {
+    if (order == "level") {
+        airbit.levelOut()
+    } else if (order == "forward") {
+        airbit.tilt(AirbitDirection.Forward, 5)
+    } else if (order == "backward") {
+        airbit.tilt(AirbitDirection.Backward, 5)
+    } else if (order == "left") {
+        airbit.tilt(AirbitDirection.Left, 5)
+    } else if (order == "right") {
+        airbit.tilt(AirbitDirection.Right, 5)
+    } else if (order == "up") {
+        airbit.changeThrust(2)
+    } else if (order == "down") {
+        airbit.changeThrust(-2)
+    } else if (order == "logo") {
+        if (airbit.isFlying()) {
+            airbit.land()
+        } else {
+            airbit.setThrust(40)
+        }
+    } else {
+        airbit.stopMotors()
+    }
 })
-input.onButtonPressed(Button.B, function () {
-    airbit.stopMotors()
-})
+radio.setGroup(42)
 airbit.showStatus(true)
+airbit.stopWhenSilent(1)
 airbit.prepare()
 ```
 
-1. Postav dron na rovnou zem, připoj baterii a 3 sekundy s ním nehýbej.
-2. Zmáčkni **A** a odstup. Dron vzlétne, otočí se a přistane.
-3. **B** motory hned vypne. Nesahej na něj ale mezi točící se vrtule.
+## Program pro dálkové ovládání
+
+Patří do druhého micro:bitu V2, do samostatného projektu. Tohle rozšíření nepotřebuje.
+
+```blocks
+input.onButtonPressed(Button.A, function () {
+    radio.sendString("down")
+})
+input.onButtonPressed(Button.B, function () {
+    radio.sendString("up")
+})
+input.onButtonPressed(Button.AB, function () {
+    radio.sendString("stop")
+})
+input.onLogoEvent(TouchButtonEvent.LongPressed, function () {
+    radio.sendString("logo")
+})
+radio.setGroup(42)
+basic.forever(function () {
+    if (input.acceleration(Dimension.Y) < -300) {
+        radio.sendString("forward")
+    } else if (input.acceleration(Dimension.Y) > 300) {
+        radio.sendString("backward")
+    } else if (input.acceleration(Dimension.X) < -300) {
+        radio.sendString("left")
+    } else if (input.acceleration(Dimension.X) > 300) {
+        radio.sendString("right")
+    } else {
+        radio.sendString("level")
+    }
+    basic.pause(100)
+})
+```
+
+| Ovladač | Dron |
+| --- | --- |
+| podrž logo | roztočí motory, nebo přistane, když už běží |
+| B / A | o 2 % větší / menší tah |
+| A+B | **hned vypne motory** |
+| nakloň ho | nakloní se stejně |
+| je vypnutý nebo daleko | po 1 sekundě vypne motory |
+
+## První let
+
+1. Sundej vrtule. Vyzkoušej všechny řádky tabulky.
+2. Nasaď vrtule a přivaž dron krátkým provázkem k něčemu těžkému na zemi. Provázek nesmí dosáhnout
+   k vrtulím. Chraň si oči.
+3. Postav dron na rovnou zem, připoj baterii a 3 sekundy s ním nehýbej.
+4. Podrž logo. Pomalu mačkej **B**, dokud se dron nezvedne. Potom jednou nebo dvakrát zmáčkni **A**.
+5. Podržením loga přistaneš. Přistávej asi z 1 metru nebo níž, když dron zrovna nestoupá ani nepadá.
 
 ## Co je dobré vědět
 
 * **Nejdřív `připrav dron`.** Bez něj se motory neroztočí. Po převrácení nebo výpadku spojení
   se musí použít znovu.
-* **Bloky nečekají.** `vzlétni` dá příkaz a program jde dál. Před dalším příkazem proto použij
+* **Bloky nečekají.** `otoč se` dá příkaz a program jde dál. Před dalším příkazem proto použij
   `počkej, až to dron dokončí`. Čas zabere jen tenhle blok a `připrav dron` (asi 2 sekundy),
   každý jiný je hotový do 15 ms.
-* **Jinak na pořadí nezáleží.** Příkaz, který zrovna nedává smysl, třeba `otoč se` na zemi, neudělá nic.
-* **Dron neví, kde je.** I narovnaný pomalu ujíždí, takže „leť 1 metr“ nejde. Výška je přesná
-  asi na 10 až 20 cm a časem ujíždí i otočení.
-* **Neposlouchá ovladač.** Rozšíření nikdy nepoužívá rádio, tlačítka ani zvuk a displej jen po
-  bloku `zobrazuj stav na displeji`. Dálkové ovládání si napíšeš ve svém programu.
+* **Jinak na pořadí nezáleží.** Příkaz, který zrovna nedává smysl, třeba `otoč se` s vypnutými motory, neudělá nic.
+* **Stejný tah neznamená stejnou výšku.** Jak se vybíjí baterie, stejný tah unese míň.
+* **Dron neví, kde je.** I narovnaný pomalu ujíždí a časem ujíždí i otočení.
+* **`přistaň` je odhad.** Pilot cítí, jaký tah dron unese, a pomalu ho ubírá. Když dron zrovna
+  stoupal, ještě chvíli poletí nahoru.
+* **Rozšíření nikdy nepoužívá rádio, tlačítka ani zvuk** a displej jen po bloku
+  `zobrazuj stav na displeji`. Dálkové ovládání nahoře je celé ve tvém programu.
 
 ## Smyčky
 
@@ -52,7 +121,7 @@ ke slovu, když je na řadě. Tohle je v pořádku:
 
 ```blocks
 while (airbit.isFlying()) {
-    serial.writeNumber(airbit.measure(AirbitMeasurement.Height))
+    serial.writeNumber(airbit.measure(AirbitMeasurement.Thrust))
 }
 ```
 
@@ -78,21 +147,20 @@ Motory pak drží poslední rychlost. Když smyčka skončí, pilot pozná, že 
 | 1 | dron není připravený | nejdřív použij `připrav dron` |
 | 2 | gyro neodpovídá | dotáhni 5 šroubků pod micro:bitem |
 | 3 | motory neodpovídají | dotáhni šroubky a připoj baterii, nejen USB |
-| 4 | barometr neodpovídá | bloky pro výšku nepůjdou, `nastav tah` ano |
 | 5 | dron se při přípravě hýbal | nech ho v klidu |
 | 6 | dron nestojí rovně | najdi rovnou zem |
 | 7 | slabá baterie | nabij ji |
 | 8 | dron se převrátil | zkontroluj vrtule a pak `připrav dron` |
-| 9 | dron nemůže vzlétnout | nabij baterii a zkontroluj, že jsou vrtule na správných motorech |
 | 10 | pilot byl zablokovaný | přidej do smyček čekání nebo zkontroluj šroubky |
-| 11 | program se odmlčel | zasáhl blok `vypni motory po … bez příkazu` |
+| 11 | program se odmlčel | příkaz dlouho nepřišel, tak dron vypnul motory nebo přistál |
 | 12 | jde to jen na zemi | před `vyzkoušej motor` přistaň |
 
 ## Co dron chrání
 
 * Vypne motory, když se převrátí nebo když přestane odpovídat gyro či řadič motorů (asi po 50 ms).
-* Přistane, když přestane odpovídat barometr nebo je baterie skoro prázdná. Se slabou baterií nevzlétne.
-* Nikdy se nenakloní víc než o 15° a nemíří výš než 150 cm, dokud to nepovolíš.
+* Přistane, když je baterie skoro prázdná. Se slabou baterií motory nespustí.
+* Přistane, když 10 sekund nepřijde žádný příkaz.
+* Nikdy se nenakloní víc než o 15° a nepoužije větší tah než 80 %, dokud to nepovolíš. **Neví ale, kde je strop.**
 * `vypni motory po 2 s bez příkazu` se hodí pro programy s dálkovým ovládáním.
 
 **Jednu věc neumí:** když se zaseknou I2C vodiče mezi deskami, micro:bit čeká asi 10 sekund uvnitř
@@ -101,8 +169,7 @@ vypnout. Rozšíření tohle čekání zkrátit nemůže. Odpoj baterii.
 
 ## Pokročilé bloky
 
-* `nastav tah` letí se stálým výkonem místo stálé výšky. Dron se zvedne při 50 až 60 %.
 * `vyzkoušej motor` roztočí jeden motor na zemi. Hodí se na kontrolu nového motoru. Sundej vrtule.
-* `nastav nejvyšší výšku`, `vypni motory po … bez příkazu`, `napětí baterie`.
+* `nastav nejvyšší tah`, `vypni motory po … bez příkazu`, `napětí baterie`.
 
 Informace pro vývojáře jsou v [anglickém README](https://github.com/nothrow/Airbit_V2/blob/master/README.md#development).

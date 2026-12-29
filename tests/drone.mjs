@@ -21,15 +21,6 @@ const TICK = 4      // ms, the micro:bit scheduler wakes sleeping code only this
 
 Math.constrain ??= (v, lo, hi) => Math.min(Math.max(v, lo), hi)
 
-const crc = (a, b) => {
-    let c = 0xFF
-    for (const v of [a, b]) {
-        c ^= v
-        for (let i = 0; i < 8; i++) c = c & 0x80 ? ((c << 1) ^ 0x31) & 0xFF : (c << 1) & 0xFF
-    }
-    return c
-}
-
 class Buf extends Uint8Array {
     getNumber(format, at) {
         if (format !== 'Int16BE') throw new Error(format)
@@ -41,9 +32,9 @@ export function createDrone(options = {}) {
     const w = {
         time: 0, seed: 1, motors: [0, 0, 0, 0], thrust: [0, 0, 0, 0],
         h: 0, v: 0, f: 0, r: 0, y: 0, fr: 0, rr: 0, yr: 0,
-        lag: 0.06, agility: 1, vibration: 0.3, voltage: 4000, hoverAt: 140, pressureNoise: 1, wash: 0, bias: [40, -60, 25],
-        gyro: true, pca: true, baro: true, stuckUntil: 0, stuckMs: 0, connects: 0,
-        writes: 0, lastWrite: 0, maxGap: 0, onFloor: true, shake: 0, weather: 101000,
+        lag: 0.06, agility: 1, vibration: 0.3, accError: 0, voltage: 4000, hoverAt: 140, bias: [40, -60, 25],
+        gyro: true, pca: true, stuckUntil: 0, stuckMs: 0, connects: 0,
+        writes: 0, lastWrite: 0, maxGap: 0, onFloor: true, shake: 0,
         lights: new Set(), cleared: 0, simulator: false, ...options
     }
     const noise = () => {
@@ -106,10 +97,9 @@ export function createDrone(options = {}) {
     }
 
     // ---- chips
-    const alive = { 98: () => w.pca, 99: () => w.baro, 104: () => w.gyro }
+    const alive = { 98: () => w.pca, 104: () => w.gyro }
     const pcaRegisters = new Uint8Array(16)
-    let reg = {}, baroCommand = [], measuredAt = -1, otpIndex = 0
-    const otp = [120, -340, 560, 3500]
+    let reg = {}
     function bus(chip, bytes) {
         advance((bytes + 1) * 0.09 + 0.05)
         if (w.time < w.stuckUntil) { advance(w.stuckMs); return false }
@@ -138,11 +128,6 @@ export function createDrone(options = {}) {
                     w.lastWrite = w.time
                 }
             } else if (chip === 104) reg[104] = data[0]
-            else {
-                baroCommand = [...data]
-                if (data[0] === 0x50) measuredAt = w.time
-                if (data[0] === 0xC5) otpIndex = 0
-            }
             return 0
         },
         i2cReadBuffer(chip, size) {
@@ -150,28 +135,13 @@ export function createDrone(options = {}) {
             if (!bus(chip, size) || w.badReads?.(w.time)) return out
             if (chip === 98) out[0] = pcaRegisters[reg[98]]
             else if (chip === 104) {
-                const g = 16384 * ((w.a ?? 0) / 981 + 1), f = (w.f + 1) / 57.3, r = (w.r - 2) / 57.3
+                const g = 16384 * ((w.a ?? 0) / 981 + 1 + (w.h > 0 ? w.accError : 0)), f = (w.f + 1) / 57.3, r = (w.r - 2) / 57.3
                 word(out, 0, -Math.sin(r) * g + noise() * 300)
                 word(out, 2, -Math.sin(f) * g + noise() * 300)
                 word(out, 4, Math.cos(f) * Math.cos(r) * g + noise() * 300 + 200)
                 word(out, 8, -w.fr * 131 + w.bias[0] + noise() * 20 + noise() * w.shake)
                 word(out, 10, w.rr * 131 + w.bias[1] + noise() * 20)
                 word(out, 12, -w.yr * 131 + w.bias[2] + noise() * 20)
-            } else if (baroCommand[0] === 0xEF) { out[0] = 1; out[1] = 0x48; out[2] = crc(1, 0x48) }
-            else if (baroCommand[0] === 0xC7) {
-                word(out, 0, otp[otpIndex++]); out[2] = crc(out[0], out[1])
-            } else if (baroCommand[0] === 0x50 && w.time - measuredAt >= 23.8) {
-                const washing = w.h < 30 ? w.wash * w.thrust[0] : 0
-                const pa = w.weather - w.h / 8.4 + washing + noise() * w.pressureNoise
-                const t = 26000
-                let lo = 0, hi = 0xFFFFFF       // invert the datasheet formula by bisection
-                const rising = api.airbitHardware.toPascals(hi, t) > api.airbitHardware.toPascals(lo, t)
-                while (hi - lo > 1) {
-                    const mid = (lo + hi) >> 1
-                    if ((api.airbitHardware.toPascals(mid, t) < pa) === rising) lo = mid; else hi = mid
-                }
-                out.set([lo >> 16, lo >> 8 & 255, 0, lo & 255, 0, 0, t >> 8, t & 255, 0])
-                for (const i of [0, 3, 6]) out[i + 2] = crc(out[i], out[i + 1])
             }
             return out
         }

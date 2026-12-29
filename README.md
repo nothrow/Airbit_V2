@@ -4,46 +4,115 @@
 
 Blocks for the **Air:bit 2** drone by MakeKit, with a micro:bit **V2** on board.
 
-There is a **pilot** inside the drone. The pilot keeps it level and at the right height, many times
-per second. Your program does not fly the drone, it only tells the pilot what to do.
+There is a **pilot** inside the drone. The pilot keeps it level, many times per second.
+Your program does not balance the drone, it only tells the pilot what to do.
 
-> **New and not flown yet.** The height control was tuned only on a computer model.
+**The pilot cannot see the height.** The board has nothing to measure it with. You decide the *thrust*:
+the drone lifts at about 50 to 60 %, goes up with more and down with less. A person has to watch it
+all the time and correct the thrust, so flying needs a remote control: a second micro:bit.
+
+> **New and not flown yet.** Everything was tuned only on a computer model.
 > Test without propellers first, then with the drone tied down.
 
-## First flight
+## Program for the drone
 
 ```blocks
-input.onButtonPressed(Button.A, function () {
-    basic.pause(3000)
-    airbit.takeOff(50)
-    airbit.waitUntilDone(8)
-    airbit.turn(AirbitTurn.Left, 90)
-    airbit.waitUntilDone(5)
-    airbit.land()
+radio.onReceivedString(function (order) {
+    if (order == "level") {
+        airbit.levelOut()
+    } else if (order == "forward") {
+        airbit.tilt(AirbitDirection.Forward, 5)
+    } else if (order == "backward") {
+        airbit.tilt(AirbitDirection.Backward, 5)
+    } else if (order == "left") {
+        airbit.tilt(AirbitDirection.Left, 5)
+    } else if (order == "right") {
+        airbit.tilt(AirbitDirection.Right, 5)
+    } else if (order == "up") {
+        airbit.changeThrust(2)
+    } else if (order == "down") {
+        airbit.changeThrust(-2)
+    } else if (order == "logo") {
+        if (airbit.isFlying()) {
+            airbit.land()
+        } else {
+            airbit.setThrust(40)
+        }
+    } else {
+        airbit.stopMotors()
+    }
 })
-input.onButtonPressed(Button.B, function () {
-    airbit.stopMotors()
-})
+radio.setGroup(42)
 airbit.showStatus(true)
+airbit.stopWhenSilent(1)
 airbit.prepare()
 ```
 
-1. Put the drone on a level floor, connect the battery and do not touch it for 3 seconds.
-2. Press **A** and step back. The drone takes off, turns and lands.
-3. **B** stops the motors at once. Do not reach between spinning propellers for it.
+## Program for the remote control
+
+This goes to a second micro:bit V2, in its own project. It does not need this extension.
+
+```blocks
+input.onButtonPressed(Button.A, function () {
+    radio.sendString("down")
+})
+input.onButtonPressed(Button.B, function () {
+    radio.sendString("up")
+})
+input.onButtonPressed(Button.AB, function () {
+    radio.sendString("stop")
+})
+input.onLogoEvent(TouchButtonEvent.LongPressed, function () {
+    radio.sendString("logo")
+})
+radio.setGroup(42)
+basic.forever(function () {
+    if (input.acceleration(Dimension.Y) < -300) {
+        radio.sendString("forward")
+    } else if (input.acceleration(Dimension.Y) > 300) {
+        radio.sendString("backward")
+    } else if (input.acceleration(Dimension.X) < -300) {
+        radio.sendString("left")
+    } else if (input.acceleration(Dimension.X) > 300) {
+        radio.sendString("right")
+    } else {
+        radio.sendString("level")
+    }
+    basic.pause(100)
+})
+```
+
+| Remote control | Drone |
+| --- | --- |
+| hold the logo | starts the motors, or lands when they run |
+| B / A | 2 % more / less thrust |
+| A+B | **stops the motors at once** |
+| lean it | leans the same way |
+| switched off or too far | stops the motors after 1 second |
+
+## First flight
+
+1. Take the propellers off. Try every row of the table above.
+2. Put the propellers on and tie the drone to something heavy on the floor with a short string that cannot
+   reach the propellers. Wear eye protection.
+3. Put the drone on a level floor, connect the battery and do not touch it for 3 seconds.
+4. Hold the logo. Press **B** slowly, again and again, until the drone lifts. Then press **A** once or twice.
+5. Hold the logo to land. Land from about 1 meter or lower, while the drone is neither climbing nor falling.
 
 ## Rules worth knowing
 
 * **`prepare drone` comes first.** Nothing else starts the motors without it. After a flip or a
   broken connection it has to be used again.
-* **Blocks do not wait.** `take off` gives the order and the program goes on. Use
+* **Blocks do not wait.** `turn` gives the order and the program goes on. Use
   `wait until drone is done` before the next order. Only that block and `prepare drone` (about
   2 seconds) take time, every other one is done within 15 ms.
-* **Order does not matter otherwise.** An order that makes no sense now, like `turn` on the ground, does nothing.
-* **The drone does not know where it is.** It drifts even when level, so "fly 1 meter" is not
-  possible. The height is only accurate to about 10 or 20 cm, and the turn slowly drifts too.
-* **It does not listen to a remote control.** The extension never uses the radio, buttons or sound,
-  and it uses the screen only after `show status on screen`. A remote control is up to your program.
+* **Order does not matter otherwise.** An order that makes no sense now, like `turn` while the motors are off, does nothing.
+* **The same thrust does not mean the same height.** As the battery runs down, the same thrust lifts less.
+* **The drone does not know where it is.** It drifts even when level, and the turn slowly drifts too.
+* **`land` is an estimate.** The pilot feels how much thrust carries the drone and slowly takes it away.
+  A drone that was climbing goes on up for a while first.
+* **The extension never uses the radio, buttons or sound**, and it uses the screen only after
+  `show status on screen`. The remote control above is all in your program.
 
 ## Loops
 
@@ -52,7 +121,7 @@ block lets the pilot work when it is time. This is safe:
 
 ```blocks
 while (airbit.isFlying()) {
-    serial.writeNumber(airbit.measure(AirbitMeasurement.Height))
+    serial.writeNumber(airbit.measure(AirbitMeasurement.Thrust))
 }
 ```
 
@@ -78,21 +147,20 @@ The motors then keep their last speed. If it ends, the pilot sees that it was bl
 | 1 | drone not prepared | use `prepare drone` first |
 | 2 | gyro not found | tighten the 5 screws under the micro:bit |
 | 3 | motors not found | tighten the screws, use the battery and not only USB |
-| 4 | barometer not found | the height blocks cannot work, `set thrust` still can |
 | 5 | moved while preparing | leave the drone still |
 | 6 | not standing level | find a level floor |
 | 7 | battery low | charge it |
 | 8 | flipped over | check the propellers, then `prepare drone` |
-| 9 | cannot take off | charge the battery, check that the propellers are on the right motors |
 | 10 | pilot was blocked | add a pause to your loops, or check the screws |
-| 11 | program went silent | `stop motors after … without orders` did its job |
+| 11 | program went silent | no order came for too long, so the drone stopped or landed |
 | 12 | only possible on the ground | land before `test motor` |
 
 ## What protects the drone
 
 * It stops the motors when it flips over, or when the gyro or the motor driver stops answering (after about 50 ms).
-* It lands when the barometer stops answering or the battery is nearly empty, and does not take off with a low battery.
-* It never leans more than 15° and does not aim higher than 150 cm unless you allow it.
+* It lands when the battery is nearly empty, and does not start with a low battery.
+* It lands when no order comes for 10 seconds.
+* It never leans more than 15° and never uses more than 80 % thrust unless you allow it. **It does not know where the ceiling is.**
 * `stop motors after 2 s without orders` adds protection for programs with a remote control.
 
 **One thing it cannot do:** if the I2C wires between the boards get stuck, the micro:bit waits about
@@ -101,9 +169,8 @@ the wires and stop the motors, at most three times. Extensions cannot shorten th
 
 ## Advanced blocks
 
-* `set thrust` flies with a fixed power instead of a fixed height. 50 to 60 % lifts the drone.
 * `test motor` spins one motor on the ground. Good for checking a new motor. Take the propellers off.
-* `set highest height`, `stop motors after … without orders`, `battery voltage`.
+* `set highest thrust`, `stop motors after … without orders`, `battery voltage`.
 
 ## Development
 
@@ -117,7 +184,7 @@ npm run simulator
 | File | Purpose |
 | --- | --- |
 | `airbit.ts` | the blocks |
-| `pilot.ts` | balance, height, protection |
+| `pilot.ts` | balance, thrust, landing, protection |
 | `hardware.ts` | I2C chips and battery |
 | `virtual.ts` | the drone in the MakeCode simulator |
 | `screen.ts` | status on the screen |

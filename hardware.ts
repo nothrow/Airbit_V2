@@ -1,7 +1,7 @@
 /**
  * Talks to the chips on the Air:bit 2 board. Internal: use the blocks in `airbit` instead.
  *
- * Nothing here pauses, except `startMotion` and `startBarometer`, which only `prepare` calls.
+ * Nothing here pauses, except `startMotion`, which only `prepare` calls.
  * Every function reports a failed transfer. A chip that does not answer fails within a
  * millisecond, but a bus whose wires are held low can block inside the micro:bit's own
  * I2C driver for about 10 seconds. That limit cannot be changed from an extension, so after
@@ -9,8 +9,7 @@
  */
 namespace airbitHardware {
     const MOTOR_CHIP = 98           // PCA9633
-    const BAROMETER = 99            // ICP-101xx
-    const MOTION_CHIP = 104         // MPU-6500
+    const MOTION_CHIP = 104         // MPU-6500, or ICM-20602 with the same registers
 
     const MOTOR_OUTPUT_MODE = 5     // not inverted, totem pole
     const MOTOR_SPEEDS = 0xA2       // first speed register + auto-increment
@@ -136,71 +135,6 @@ namespace airbitHardware {
         gyroX = gx
         gyroY = gy
         gyroZ = gz
-    }
-
-    // ------------------------------------------------------------ Barometer
-
-    const factory: number[] = [0, 0, 0, 0]
-
-    export function startBarometer(): boolean {
-        if (simulated) return true
-        if (!send(BAROMETER, [0x80, 0x5D])) return false        // reset
-        basic.pause(5)
-        if (!send(BAROMETER, [0xEF, 0xC8])) return false        // who are you?
-        const id = read(BAROMETER, 3)
-        if (!isIntact(id) || (id[1] & 63) != 8) return false
-        if (!send(BAROMETER, [0xC5, 0x95, 0x00, 0x66, 0x9C])) return false
-        for (let i = 0; i < 4; i++) {
-            if (!send(BAROMETER, [0xC7, 0xF7])) return false
-            const value = read(BAROMETER, 3)
-            if (!isIntact(value)) return false
-            factory[i] = value.getNumber(NumberFormat.Int16BE, 0)
-        }
-        return true
-    }
-
-    /** Starts one measurement. Its result is ready after 24 ms. */
-    export function startPressure(): boolean {
-        return simulated || send(BAROMETER, [0x50, 0x59])
-    }
-
-    /** Pressure in pascals, or 0 when the reading failed. */
-    export function readPressure(): number {
-        if (simulated) return airbitVirtual.pressure()
-        const data = read(BAROMETER, 9)
-        if (!isIntact(data)) return 0
-        return toPascals((data[0] * 256 + data[1]) * 256 + data[3], data[6] * 256 + data[7])
-    }
-
-    // Checks every pair of bytes against the checksum that follows it.
-    function isIntact(data: Buffer): boolean {
-        for (let start = 0; start < data.length; start += 3) {
-            let sum = 0xFF
-            for (let i = start; i < start + 2; i++) {
-                sum ^= data[i]
-                for (let bit = 0; bit < 8; bit++) {
-                    sum = (sum & 0x80) ? ((sum << 1) ^ 0x31) & 0xFF : (sum << 1) & 0xFF
-                }
-            }
-            if (sum != data[start + 2]) return false
-        }
-        return true
-    }
-
-    // Conversion from the ICP-10111 datasheet, with the factory values of this very chip.
-    export function toPascals(rawPressure: number, rawTemperature: number): number {
-        const P0 = 45000
-        const P1 = 80000
-        const P2 = 105000
-        const t = rawTemperature - 32768
-        const square = t * t / 16777216
-        const s0 = 3670016 + factory[0] * square
-        const s1 = 2048 * factory[3] + factory[1] * square
-        const s2 = 12058624 + factory[2] * square
-        const c = (s0 * s1 * (P0 - P1) + s1 * s2 * (P1 - P2) + s2 * s0 * (P2 - P0))
-            / (s2 * (P0 - P1) + s0 * (P1 - P2) + s1 * (P2 - P0))
-        const a = (P0 * s0 - P1 * s1 - (P1 - P0) * c) / (s0 - s1)
-        return a + (P0 - a) * (s0 + c) / (c + rawPressure)
     }
 
     // ------------------------------------------------------------ Battery

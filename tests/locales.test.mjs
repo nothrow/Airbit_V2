@@ -53,3 +53,8 @@ test('both READMEs explain every problem and show the same programs', () => {
     const programs = t => t.match(/```blocks[\s\S]*?```/g)
     assert.deepEqual(programs(cs), programs(en))
 })
+
+test('the READMEs show the program that is really compiled', () => {
+    const program = read('test.ts').split('\n').slice(2).join('\n').trim()
+    for (const f of ['README.md', '_locales/cs/README.md']) assert.ok(read(f).includes(program), f)
+})

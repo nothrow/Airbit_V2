@@ -11,13 +11,25 @@ function ready(options) {
     d.pause(500)
     return d
 }
-function flying(options, height = 50) {
+// Plays a person with a remote control: every 100 ms adds or takes away thrust by eye.
+function steer(d, ms, height = 100) {
+    const floating = d.w.hoverAt / 2.55
+    for (let t = 0; t < ms; t += 100) {
+        d.airbit.setThrust(Math.round(floating + (height - d.w.h) * 0.08 - d.w.v * 0.12))
+        d.pause(95)
+    }
+}
+function flying(options) {
     const d = ready(options)
-    d.airbit.takeOff(height)
-    d.airbit.waitUntilDone(10)
+    steer(d, 6000)
     assert.equal(d.airbit.lastProblem(), 0)
-    d.pause(3000)
+    assert.ok(d.w.h > 50, `height ${d.w.h}`)
     return d
+}
+function watchLanding(d) {
+    d.pause(35000)
+    assert.equal(d.w.h, 0)
+    assert.deepEqual(d.w.motors, [0, 0, 0, 0])
 }
 function range(d, ms, get) {
     let lo = Infinity, hi = -Infinity
@@ -33,17 +45,14 @@ test('prepare succeeds in under 3 s and leaves the motors off', () => {
     assert.deepEqual(d.w.motors, [0, 0, 0, 0])
 })
 
-test('takes off, holds height, lands and stops', () => {
+test('starts, flies under a steady hand, lands and stops', () => {
     for (const hoverAt of [120, 140, 165]) {
-        const d = ready({ hoverAt })
-        d.airbit.takeOff(50)
-        const [, top] = range(d, 8000, () => d.w.h)
-        assert.ok(top < 95, `overshoot to ${top}`)
-        const [lo, hi] = range(d, 15000, () => d.w.h)
-        assert.ok(lo > 30 && hi < 70, `height ${lo}..${hi} at hover ${hoverAt}`)
-        near(d.airbit.measure(d.AirbitMeasurement.Height), d.w.h, 15, 'reported height')
+        const d = flying({ hoverAt })
+        let lo = Infinity, hi = -Infinity
+        for (let i = 0; i < 100; i++) { steer(d, 100); lo = Math.min(lo, d.w.h); hi = Math.max(hi, d.w.h) }
+        assert.ok(lo > 50 && hi < 150, `height ${lo}..${hi} at hover ${hoverAt}`)
         d.airbit.land()
-        d.airbit.waitUntilDone(15)
+        d.airbit.waitUntilDone(30)
         assert.equal(d.airbit.isFlying(), false)
         assert.equal(d.w.h, 0)
         assert.deepEqual(d.w.motors, [0, 0, 0, 0])
@@ -51,35 +60,64 @@ test('takes off, holds height, lands and stops', () => {
     }
 })
 
-test('copes with propeller wash and a noisier barometer', () => {
-    const d = ready({ wash: 3, pressureNoise: 2 })
-    d.airbit.takeOff(60)
-    d.pause(8000)
-    const [lo, hi] = range(d, 10000, () => d.w.h)
-    assert.ok(lo > 25 && hi < 95, `height ${lo}..${hi}`)
+test('landing is gentle from any height, also while climbing or falling', () => {
+    for (const options of [{}, { hoverAt: 120 }, { hoverAt: 165 }, { vibration: 1.5 }, { accError: 0.02 }, { accError: -0.02 }]) {
+        for (const [height, extra, ms] of [[40, 0, 0], [100, 0, 0], [200, 0, 0], [100, 5, 500], [100, 5, 1000], [150, -3, 700]]) {
+            const what = `${height} cm, ${extra} % for ${ms} ms, ${JSON.stringify(options)}`
+            const d = ready(options)
+            steer(d, 9000, height)
+            d.airbit.changeThrust(extra); d.pause(ms)
+            const from = d.w.h
+            d.airbit.land()
+            const start = d.w.time
+            let top = 0, fastest = 0, end = 0
+            while (d.w.time - start < 35000 && d.airbitPilot.isAirborne()) {
+                d.pause(20); top = Math.max(top, d.w.h); fastest = Math.max(fastest, -d.w.v)
+                if (d.w.h > 0) end = d.w.time - start
+            }
+            assert.equal(d.w.h, 0, what)
+            assert.deepEqual(d.w.motors, [0, 0, 0, 0])
+            assert.ok(fastest < (extra > 0 ? 200 : 150), `falling at ${fastest}: ${what}`)
+            assert.ok(top < from + (extra > 0 ? 200 : 5), `went up from ${from} to ${top}: ${what}`)
+        }
+    }
 })
 
 test('stays stable on drones that differ from the model', () => {
     for (const options of [{ lag: 0.03 }, { lag: 0.09 }, { agility: 0.5 }, { agility: 1.6 }, { vibration: 1.5 }]) {
         const d = ready(options)
-        d.airbit.takeOff(50)
-        d.pause(8000)
-        const [lo, hi] = range(d, 10000, () => d.w.h)
-        assert.ok(lo > 25 && hi < 80, `height ${lo}..${hi} with ${JSON.stringify(options)}`)
+        steer(d, 8000)
         const [left, right] = range(d, 3000, () => d.w.r)
         assert.ok(left > -6 && right < 6, `tilt ${left}..${right} with ${JSON.stringify(options)}`)
     }
 })
 
-test('changes height and respects the limit', () => {
+test('thrust is what the program asked for, within the limit', () => {
+    const d = ready()
+    d.airbit.changeThrust(10); d.pause(1000)
+    near(d.airbit.measure(d.AirbitMeasurement.Thrust), 10, 0)
+    for (const m of d.w.motors) near(m, 26, 6, 'motor')
+    d.airbit.changeThrust(5); d.airbit.changeThrust(5); d.airbit.waitUntilDone(2)
+    near(d.airbit.measure(d.AirbitMeasurement.Thrust), 20, 0)
+    d.airbit.changeThrust(-20); d.pause(20)
+    assert.deepEqual(d.w.motors, [0, 0, 0, 0])
+    assert.equal(d.airbit.isFlying(), false)
+    d.airbit.changeThrust(-5); d.airbit.setThrust(0); d.pause(20)
+    assert.equal(d.airbit.isFlying(), false)
+    const e = flying()
+    e.airbit.setThrust(100); e.pause(1000)
+    near(e.airbit.measure(e.AirbitMeasurement.Thrust), 80, 0)
+    e.airbit.setMaxThrust(60); e.pause(1000)
+    near(e.airbit.measure(e.AirbitMeasurement.Thrust), 60, 0)
+})
+
+test('a new thrust interrupts landing without a jump', () => {
     const d = flying()
-    d.airbit.changeHeight(40)
-    d.pause(6000)
-    near(d.w.h, 90, 20, 'height')
-    d.airbit.changeHeight(1000)
-    const [, top] = range(d, 12000, () => d.w.h)
-    assert.ok(top < 180, `reached ${top}`)
-    near(d.w.h, 150, 20, 'height')
+    d.airbit.land(); d.pause(1000)
+    const before = d.airbit.measure(d.AirbitMeasurement.Thrust)
+    d.airbit.changeThrust(2); d.pause(500)
+    near(d.airbit.measure(d.AirbitMeasurement.Thrust), before + 2, 2)
+    assert.ok(d.airbit.isFlying())
 })
 
 test('tilts the right way, at most 15 degrees, and levels out', () => {
@@ -95,7 +133,6 @@ test('tilts the right way, at most 15 degrees, and levels out', () => {
         d.airbit.levelOut()
         d.pause(3000)
         near(d.w[axis], 0, 4, 'level')
-        near(d.w.h, 50, 25, 'height')
     }
 })
 
@@ -133,11 +170,11 @@ test('stop works at once, in every phase', () => {
 test('blocks return quickly', () => {
     const d = flying()
     const calls = {
-        takeOff: () => d.airbit.takeOff(50), changeHeight: () => d.airbit.changeHeight(0),
+        setThrust: () => d.airbit.setThrust(55), changeThrust: () => d.airbit.changeThrust(0),
         tilt: () => d.airbit.tilt(0, 0), level: () => d.airbit.levelOut(), turn: () => d.airbit.turn(0, 0),
         measure: () => d.airbit.measure(0), battery: () => d.airbit.batteryPercent(), low: () => d.airbit.isBatteryLow(),
         voltage: () => d.airbit.batteryVoltage(), show: () => d.airbit.showStatus(true), ready: () => d.airbit.isReady(),
-        flying: () => d.airbit.isFlying(), problem: () => d.airbit.lastProblem(), max: () => d.airbit.setMaxHeight(150),
+        flying: () => d.airbit.isFlying(), problem: () => d.airbit.lastProblem(), max: () => d.airbit.setMaxThrust(80),
         silent: () => d.airbit.stopWhenSilent(0), test: () => d.airbit.testMotor(0, 0), land: () => d.airbit.land(),
         stop: () => d.airbit.stopMotors()
     }
@@ -155,15 +192,15 @@ test('a loop without a pause does not disturb the flight', () => {
     const steps = d.w.writes, start = d.w.time
     d.w.maxGap = 0
     let calls = 0
-    while (d.w.time - start < 10000) { d.airbit.measure(d.AirbitMeasurement.Height); d.advance(0.02); calls++ }
+    while (d.w.time - start < 10000) { d.airbit.measure(d.AirbitMeasurement.Thrust); d.advance(0.02); calls++ }
     assert.ok(calls > 10000)
     assert.ok((d.w.writes - steps) / 10 > 80, `${(d.w.writes - steps) / 10} steps per second`)
     assert.ok(d.w.maxGap < 25, `gap ${d.w.maxGap}`)
-    near(d.w.h, 50, 25, 'height'); near(d.w.f, 0, 5)
+    near(d.w.f, 0, 5)
     // The same with an order.
     const t = d.w.time
-    while (d.w.time - t < 5000) { d.airbit.changeHeight(0); d.advance(0.02) }
-    near(d.w.h, 50, 25, 'height')
+    while (d.w.time - t < 5000) { d.airbit.changeThrust(0); d.advance(0.02) }
+    near(d.w.f, 0, 5); near(d.w.r, 0, 5)
 })
 
 test('a loop that blocks everything ends with stopped motors', () => {
@@ -179,7 +216,7 @@ test('missing chips are reported', () => {
         const d = ready({ [part]: false })
         assert.equal(d.airbit.lastProblem(), d.AirbitProblem[problem])
         assert.equal(d.airbit.isReady(), false)
-        d.airbit.takeOff(50); d.pause(500)
+        d.airbit.setThrust(55); d.pause(500)
         assert.deepEqual(d.w.motors, [0, 0, 0, 0])
         assert.equal(d.airbit.lastProblem(), d.AirbitProblem[problem])
         assert.ok(d.w.time < 5000)
@@ -187,19 +224,6 @@ test('missing chips are reported', () => {
         d.airbit.prepare()
         assert.ok(d.airbit.isReady())
     }
-})
-
-test('without a barometer only thrust works', () => {
-    const d = ready({ baro: false })
-    assert.ok(d.airbit.isReady())
-    d.airbit.takeOff(50); d.pause(1000)
-    assert.equal(d.airbit.lastProblem(), d.AirbitProblem.NoBarometer)
-    assert.equal(d.w.h, 0)
-    d.airbit.setThrust(58); d.pause(1500)
-    assert.ok(d.w.h > 5)
-    d.airbit.setThrust(54)
-    d.airbit.land(); d.airbit.waitUntilDone(25)
-    assert.deepEqual(d.w.motors, [0, 0, 0, 0])
 })
 
 test('losing the gyro stops the motors, a short dropout does not', () => {
@@ -224,15 +248,14 @@ test('failed reads that MakeCode hides are noticed', () => {
     assert.equal(d.airbit.lastProblem(), d.AirbitProblem.GyroNotFound)
 })
 
-test('losing the barometer in flight lands the drone', () => {
+test('a forgotten drone lands by itself', () => {
     const d = flying()
-    d.w.baro = false
-    d.pause(1500)
-    assert.equal(d.airbit.lastProblem(), d.AirbitProblem.NoBarometer)
-    const [, fastest] = range(d, 14000, () => -d.w.v)
-    assert.equal(d.w.h, 0)
-    assert.deepEqual(d.w.motors, [0, 0, 0, 0])
-    assert.ok(fastest < 150, `falling at ${fastest}`)
+    d.airbit.setThrust(55)
+    d.pause(9000)
+    assert.equal(d.airbit.lastProblem(), 0)
+    for (let i = 0; i < 20; i++) { d.pause(100); d.airbit.measure(0) }
+    assert.equal(d.airbit.lastProblem(), d.AirbitProblem.ProgramSilent)
+    watchLanding(d)
 })
 
 test('motors that come back after a dropout are stopped', () => {
@@ -261,30 +284,39 @@ test('a stuck bus is rescued or given up, never retried forever', () => {
 
 test('a flipped drone stops and needs a new prepare', () => {
     const d = flying()
-    d.w.h = 0; d.w.lying = 170; d.pause(500)
+    d.w.h = d.w.v = 0; d.w.lying = 170; d.pause(500)
     assert.deepEqual(d.w.motors, [0, 0, 0, 0])
     assert.equal(d.airbit.lastProblem(), d.AirbitProblem.Flipped)
-    d.airbit.takeOff(50); d.pause(300)
+    d.airbit.setThrust(55); d.pause(300)
     assert.deepEqual(d.w.motors, [0, 0, 0, 0])
 })
 
-test('battery: no take-off when low, landing when critical', () => {
+test('battery: no start when low, landing when critical', () => {
     const d = ready({ voltage: 3450 })
-    d.airbit.takeOff(50); d.pause(500)
+    d.airbit.setThrust(55); d.pause(500)
     assert.equal(d.airbit.lastProblem(), d.AirbitProblem.BatteryLow)
     assert.deepEqual(d.w.motors, [0, 0, 0, 0])
     const e = flying()
-    e.w.voltage = 3300; e.pause(20000)
-    assert.equal(e.w.h, 0)
-    assert.deepEqual(e.w.motors, [0, 0, 0, 0])
+    e.w.voltage = 3300; e.pause(5000)
+    watchLanding(e)
     assert.equal(e.airbit.lastProblem(), e.AirbitProblem.BatteryLow)
 })
 
-test('gives up when the drone cannot lift', () => {
+test('a drone that cannot lift still stops when told to land', () => {
     const d = ready({ hoverAt: 300 })
-    d.airbit.takeOff(50); d.pause(8000)
-    assert.equal(d.airbit.lastProblem(), d.AirbitProblem.CannotTakeOff)
+    d.airbit.setThrust(60); d.pause(2000)
+    d.airbit.land(); d.airbit.waitUntilDone(15)
     assert.deepEqual(d.w.motors, [0, 0, 0, 0])
+})
+
+test('landing right after the start stops the motors', () => {
+    for (const wait of [0, 10, 200, 500, 1000]) {
+        const d = ready()
+        d.airbit.setThrust(40); d.pause(wait)
+        d.airbit.land(); d.airbit.waitUntilDone(15)
+        assert.equal(d.airbit.isFlying(), false, `after ${wait} ms`)
+        assert.deepEqual(d.w.motors, [0, 0, 0, 0])
+    }
 })
 
 test('refuses to calibrate while moving', () => {
@@ -329,17 +361,15 @@ test('screen is untouched until asked for', () => {
 test('the microsecond counter may wrap around in flight', () => {
     const d = flying({ microsStart: 0x3FFFFFFF - 9000000 })
     d.pause(5000)
-    near(d.w.h, 50, 25, 'height')
     assert.ok(d.airbit.isFlying())
 })
 
 test('the virtual drone of the MakeCode simulator flies too', () => {
     const d = ready({ simulator: true })
-    d.airbit.takeOff(50); d.airbit.waitUntilDone(10); d.pause(3000)
-    near(d.airbit.measure(d.AirbitMeasurement.Height), 50, 12, 'height')
+    d.airbit.setThrust(58); d.airbit.waitUntilDone(3); d.pause(1500)
     d.airbit.turn(d.AirbitTurn.Right, 90); d.airbit.waitUntilDone(6); d.pause(500)
     near(d.airbit.measure(d.AirbitMeasurement.Turned), 90, 10, 'turned')
-    d.airbit.land(); d.airbit.waitUntilDone(15)
+    d.airbit.land(); d.airbit.waitUntilDone(30)
     assert.equal(d.airbit.isFlying(), false)
     assert.equal(d.airbit.lastProblem(), 0)
 })

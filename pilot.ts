@@ -1,5 +1,5 @@
 /**
- * The pilot: keeps the drone level, holds its height and watches for trouble.
+ * The pilot: keeps the drone level, controls its thrust and watches for trouble.
  * Internal: use the blocks in `airbit` instead.
  *
  * One background loop runs `step` about 125 times per second. It is the only code that
@@ -13,18 +13,10 @@ namespace airbitPilot {
         Ready,
         /** Single motors are being tested on the ground. */
         Testing,
-        /** Adding thrust until the drone leaves the ground. */
-        TakingOff,
-        /** Holding the requested height. */
+        /** Flying with the thrust the program asked for. */
         Flying,
-        /** Flying with a fixed thrust, without holding height. */
-        Thrust,
-        /** Going down at a steady speed. */
-        Landing,
-        /** Going down without a height reading. */
-        BlindLanding,
-        /** Touched down, slowing the motors. */
-        Settling
+        /** Going down with less and less thrust. */
+        Landing
     }
 
     const PERIOD = 8                        // ms between steps
@@ -45,26 +37,27 @@ namespace airbitPilot {
     const TURN_SPEED = 60                   // degrees per second
     const TILT_SPEED = 40                   // degrees per second
 
-    // Height. Units: percent of thrust per cm/s, ...
+    // Thrust and landing. Units: percent, percent per cm/s, ...
     // Estimates that still need tuning on a real, tethered drone.
-    const CLIMB_P = 0.2
-    const CLIMB_I = 0.12
-    const HEIGHT_P = 1
-    const MAX_CLIMB = 40                    // cm/s
-    const MAX_DESCENT = 25                  // cm/s
+    const THRUST_SPEED = 50                 // percent per second
     const LANDING_SPEED = 20                // cm/s
-    const CM_PER_PASCAL = 8.4
-    const THRUST_LIMIT = 90
-    const TAKE_OFF_START = 20               // percent
-    const TAKE_OFF_RAMP = 18                // percent per second
+    const LANDING_DAMPING = 0.4
+    const LANDING_DECAY = 0.015             // part of the floating thrust taken away every second
+    const FORGET_FLYING = 0.2               // part of the guessed speed forgotten every second
+    const FORGET_LANDING = 0.2
+    const LANDING_FLOOR = 0.7               // never less, the pilot needs thrust to keep balance
+    const LANDING_CEILING = 0.98            // never more than this part of the floating thrust
+    const LANDING_CEILING_DECAY = 0.006     // per second
+    const STANDING_LIFT = 0.15              // g
+    const LANDING_LIMIT = 30                // s
 
     // Protection
     const FLIPPED_ANGLE = 70                // degrees
     const MAX_FAILURES = 6                  // steps in a row, about 50 ms
     const MAX_GAP = 300                     // ms without a step while the motors run
-    const BAROMETER_TIMEOUT = 500           // ms
     const BATTERY_LOW = 3520                // mV on the ground
     const BATTERY_CRITICAL = 3200           // mV in flight
+    const FORGOTTEN_AFTER = 10000           // ms without orders before the drone lands by itself
     const BATTERY_PERIOD = 100              // ms
 
     // ------------------------------------------------------------ What the pilot knows
@@ -75,19 +68,16 @@ namespace airbitPilot {
     export let right = 0                    // degrees, right side down is positive
     export let turned = 0                   // degrees since `prepare`, right is positive
     export let turnRate = 0                 // degrees per second
-    export let height = 0                   // cm above the place of take-off
-    export let climb = 0                    // cm/s
+    export let thrust = 0                   // percent
     export let battery = 0                  // mV, smoothed
-    export let hasBarometer = false
 
     // ------------------------------------------------------------ What it aims for
 
     let wantedForward = 0
     let wantedRight = 0
     let wantedTurn = 0
-    let wantedHeight = 0
     let wantedThrust = 0
-    export let maxHeight = 150
+    let maxThrust = 80
     let testSpeeds = [0, 0, 0, 0]           // front left, front right, back left, back right
     let silenceLimit = 0                    // ms, 0 = never
     let lastCommand = 0
@@ -110,14 +100,12 @@ namespace airbitPilot {
     let aimTurn = 0
     let sumForward = 0
     let sumRight = 0
-    let thrust = 0                          // percent
-    let climbSum = 0                        // percent added to hover by the height control
     let hover = 0                           // percent that keeps the drone floating
-    let phaseTime = 0                       // seconds in this phase
-    let touchTime = 0                       // seconds the drone seems to stand on the ground
-    let landingThrust = 0                   // percent when the landing started
-    let liftTime = 0
-    let fullThrustTime = 0
+    let lift = 1                            // push of the propellers in g, smoothed
+    let push = 0                            // square of the thrust, smoothed the same way
+    let climb = 0                           // cm/s, a rough guess
+    let landingTime = 0                     // seconds
+    let standingTime = 0
     let upsideDownTime = 0
 
     let offsetGyroX = 0
@@ -129,34 +117,24 @@ namespace airbitPilot {
     let forwardRate = 0
     let rightRate = 0
 
-    let measuring = false
-    let measureStart = 0
-    let lastGoodPressure = 0                // ms
-    let groundPressure = 0
-    let climbBias = 0
     let lastBattery = 0
 
     // ------------------------------------------------------------ Questions
 
     export function isAirborne(): boolean {
-        return phase >= Phase.TakingOff
+        return phase >= Phase.Flying
     }
 
     export function isPreparing(): boolean {
         return preparing
     }
 
-    /** True once there is nothing left of the last command: height reached, turn finished, landed. */
+    /** True once there is nothing left of the last command: thrust reached, turn finished, landed. */
     export function isDone(): boolean {
         switch (phase) {
             case Phase.Flying:
-                return Math.abs(height - wantedHeight) < 10 && Math.abs(climb) < 15 && isTurnDone()
-            case Phase.Thrust:
-                return isTurnDone()
-            case Phase.TakingOff:
+                return thrust == wantedThrust && isTurnDone()
             case Phase.Landing:
-            case Phase.BlindLanding:
-            case Phase.Settling:
                 return false
             default:
                 return true
@@ -227,13 +205,11 @@ namespace airbitPilot {
         if (!airbitHardware.startMotors()) return AirbitProblem.MotorsNotFound
         motorsStopped = true
         if (!airbitHardware.startMotion()) return AirbitProblem.GyroNotFound
-        hasBarometer = airbitHardware.startBarometer()
         battery = airbitHardware.readBattery()
 
         for (let attempt = 0; attempt < 3; attempt++) {
             const result = calibrate()
             if (result != AirbitProblem.Moved) {
-                if (result == AirbitProblem.None && hasBarometer) hasBarometer = measureGround()
                 resetEstimates()
                 return result
             }
@@ -275,31 +251,9 @@ namespace airbitPilot {
         return AirbitProblem.None
     }
 
-    // One reading can be off by 10 cm, so the ground needs an average.
-    function measureGround(): boolean {
-        const SAMPLES = 12
-        let sum = 0
-        for (let i = 0; i < SAMPLES; i++) {
-            if (!airbitHardware.startPressure()) return false
-            basic.pause(26)
-            const pressure = airbitHardware.readPressure()
-            if (!isPressure(pressure)) return false
-            sum += pressure
-        }
-        groundPressure = sum / SAMPLES
-        lastGoodPressure = control.millis()
-        return true
-    }
-
-    function isPressure(value: number): boolean {
-        return value > 30000 && value < 120000
-    }
-
     function resetEstimates() {
         forward = right = turned = turnRate = 0
         forwardRate = rightRate = 0
-        height = climb = climbBias = 0
-        measuring = false
         motionFailures = motorFailures = busRescues = 0
         lastStep = control.micros()
         lastStepMs = lastBattery = control.millis()
@@ -320,81 +274,51 @@ namespace airbitPilot {
         return true
     }
 
-    function enter(next: Phase) {
-        phase = next
-        phaseTime = 0
-        touchTime = liftTime = fullThrustTime = 0
-        landingThrust = thrust
-    }
-
     function startStabilising() {
         level()
         aimForward = aimRight = 0
         sumForward = sumRight = 0
         wantedTurn = aimTurn = turned
-        thrust = TAKE_OFF_START
+        thrust = hover = push = climb = 0
+        lift = 1
     }
 
-    export function takeOff(cm: number) {
-        if (isAirborne() || !canStart()) return
-        if (!hasBarometer) {
-            problem = AirbitProblem.NoBarometer
-            return
-        }
-        startStabilising()
-        height = climb = 0
-        wantedHeight = limitHeight(cm)
-        enter(Phase.TakingOff)
-    }
-
-    export function changeHeight(cm: number) {
-        if (phase == Phase.TakingOff || phase == Phase.Flying) {
-            wantedHeight = limitHeight(wantedHeight + cm)
-        } else if (phase == Phase.Thrust) {
-            if (!hasBarometer) {
-                problem = AirbitProblem.NoBarometer
-                return
-            }
-            floatAt(thrust)
-            wantedHeight = limitHeight(height + cm)
-            enter(Phase.Flying)
-        }
-    }
-
-    // The height control starts from this thrust and corrects it as it goes.
-    function floatAt(percent: number) {
-        hover = percent
-        climbSum = 0
-    }
-
-    function limitHeight(cm: number): number {
-        return Math.constrain(cm, 20, maxHeight)
-    }
-
-    export function setMaxHeight(cm: number) {
-        maxHeight = Math.constrain(cm, 20, 500)
-        wantedHeight = Math.min(wantedHeight, maxHeight)
-    }
-
+    /** Starts the motors if they are off. 0 stops them. */
     export function setThrust(percent: number) {
-        percent = Math.constrain(percent, 0, 100)
-        if (!isAirborne()) {
-            if (percent == 0 || !canStart()) return
-            startStabilising()
-        } else if (percent == 0) {
-            stop()
+        percent = Math.constrain(percent, 0, maxThrust)
+        if (percent == 0) {
+            if (isAirborne()) stop()
             return
+        }
+        if (!isAirborne()) {
+            if (!canStart()) return
+            startStabilising()
         }
         wantedThrust = percent
-        if (phase != Phase.Thrust) enter(Phase.Thrust)
+        phase = Phase.Flying
+    }
+
+    export function changeThrust(percent: number) {
+        // While landing, wantedThrust is out of date.
+        setThrust((phase == Phase.Landing ? thrust : wantedThrust) + percent)
+    }
+
+    export function setMaxThrust(percent: number) {
+        maxThrust = Math.constrain(percent, 0, 100)
+        wantedThrust = Math.min(wantedThrust, maxThrust)
     }
 
     export function land() {
         if (phase == Phase.Testing) stop()
-        if (phase != Phase.TakingOff && phase != Phase.Thrust && phase != Phase.Flying) return
-        if (phase != Phase.Flying) floatAt(thrust)
+        if (phase != Phase.Flying) return
+        if (thrust < 20) {
+            // Far too little to be in the air, and to learn anything about floating.
+            stop()
+            return
+        }
         level()
-        enter(hasBarometer ? Phase.Landing : Phase.BlindLanding)
+        phase = Phase.Landing
+        landingTime = standingTime = 0
     }
 
     /** Stops the motors immediately, without waiting for the pilot's next step. */
@@ -478,10 +402,9 @@ namespace airbitPilot {
             if (phase <= Phase.Ready) stopMotors()
             return
         }
-        updateHeight(now, dt)
+        updateLift(dt)
         updateBattery(now)
         checkSafety(now, dt)
-        phaseTime += dt
         fly(dt)
     }
 
@@ -518,60 +441,26 @@ namespace airbitPilot {
         return true
     }
 
-    // Combines the accelerometer (quick, drifts) with the barometer (slow, noisy, does not drift).
-    function updateHeight(now: number, dt: number) {
+    // Nothing on the board measures height. But in the air, the accelerometer feels exactly the
+    // push of the propellers: 1 g means that this thrust carries the drone. That tells which
+    // thrust makes it float, and for a few seconds also how fast it goes up or down.
+    function updateLift(dt: number) {
+        if (!isAirborne()) return
         const f = (forward + offsetForward) / DEGREES
         const r = (right + offsetRight) / DEGREES
         const up = (airbitHardware.accZ * Math.cos(f) * Math.cos(r)
             - airbitHardware.accY * Math.sin(f)
             - airbitHardware.accX * Math.sin(r)) / oneG
-        climb += ((up - 1) * GRAVITY - climbBias) * dt
-        if (!hasBarometer) {
-            // Nothing corrects the drift now, so lean towards what the drone should be doing.
-            climb += ((phase == Phase.BlindLanding ? -LANDING_SPEED : 0) - climb) * 0.5 * dt
-            height = 0
-            return
+        const part = dt / (0.3 + dt)
+        lift += (up - lift) * part
+        // The push grows with the square of the motor speed.
+        push += (thrust * thrust - push) * part
+        climb += (up - 1) * GRAVITY * dt
+        // The sum drifts, so lean towards what the drone should be doing.
+        climb += phase == Phase.Landing ? (-LANDING_SPEED - climb) * FORGET_LANDING * dt : -climb * FORGET_FLYING * dt
+        if (phase == Phase.Flying && lift > 0.3) {
+            hover += (Math.min(Math.sqrt(push / lift), 100) - hover) * part
         }
-        height += climb * dt
-
-        if (!measuring) {
-            measuring = airbitHardware.startPressure()
-            if (measuring) measureStart = now
-        } else if (now - measureStart >= 26) {
-            measuring = false
-            const pressure = airbitHardware.readPressure()
-            if (isPressure(pressure)) {
-                lastGoodPressure = now
-                if (isAirborne()) {
-                    correctHeight((groundPressure - pressure) * CM_PER_PASCAL)
-                } else {
-                    // On the ground, follow the weather and learn the accelerometer's error.
-                    groundPressure += (pressure - groundPressure) * 0.05
-                    correctHeight(0)
-                }
-            }
-        }
-        if (now - lastGoodPressure > BAROMETER_TIMEOUT) {
-            loseBarometer()
-        }
-    }
-
-    // Runs about 30 times per second.
-    function correctHeight(measured: number) {
-        const error = measured - height
-        height += error * 0.08
-        climb += error * 0.1
-        climbBias -= error * 0.03
-    }
-
-    function loseBarometer() {
-        hasBarometer = false
-        problem = AirbitProblem.NoBarometer
-        if (phase == Phase.Flying || phase == Phase.Landing) floatAt(hover + climbSum)
-        else if (phase == Phase.TakingOff) floatAt(thrust)
-        else return
-        level()
-        enter(Phase.BlindLanding)
     }
 
     function updateBattery(now: number) {
@@ -586,6 +475,10 @@ namespace airbitPilot {
             stop()
             problem = AirbitProblem.ProgramSilent
             return
+        }
+        if (phase == Phase.Flying && now - lastCommand > FORGOTTEN_AFTER) {
+            problem = AirbitProblem.ProgramSilent
+            land()
         }
         if (!isAirborne()) return
         // A quick flip is too fast for the gyro, but then gravity points the wrong way.
@@ -609,69 +502,27 @@ namespace airbitPilot {
             case Phase.Testing:
                 write(testSpeeds[0], testSpeeds[1], testSpeeds[2], testSpeeds[3])
                 return
-            case Phase.TakingOff:
-                takeOffStep(dt)
-                break
             case Phase.Flying:
-                holdClimb(Math.constrain((wantedHeight - height) * HEIGHT_P, -MAX_DESCENT, MAX_CLIMB), dt)
-                fullThrustTime = thrust >= THRUST_LIMIT ? fullThrustTime + dt : 0
-                if (fullThrustTime > 3) {
-                    problem = AirbitProblem.CannotTakeOff
-                    land()
-                }
-                break
-            case Phase.Thrust:
-                // At most 100 % per second, so that a typo does not kick the drone up.
-                thrust = approach(thrust, wantedThrust, 100 * dt)
+                thrust = approach(thrust, wantedThrust, THRUST_SPEED * dt)
                 break
             case Phase.Landing:
-                holdClimb(-LANDING_SPEED, dt)
-                if (hasTouchedDown(dt) || phaseTime > 30) enter(Phase.Settling)
-                break
-            case Phase.BlindLanding:
-                // Less and less thrust, with the accelerometer softening the descent.
-                thrust = hover * (1 - phaseTime * 0.015) + (-LANDING_SPEED - climb) * CLIMB_P
-                if (phaseTime > 10) enter(Phase.Settling)
-                break
-            case Phase.Settling:
-                thrust -= 60 * dt
+                landStep(dt)
                 break
         }
-        if (phase <= Phase.Ready) return        // the take-off was given up
-        if (phase == Phase.Settling && thrust <= TAKE_OFF_START) {
-            stop()
-            return
-        }
+        if (!isAirborne()) return               // just landed
         stabilise(dt)
     }
 
-    // Standing on the ground: low, or with too little thrust to float, and yet not descending.
-    function hasTouchedDown(dt: number): boolean {
-        const standing = Math.abs(climb) < 10 && (height < 15 || thrust < landingThrust - 5)
-        touchTime = standing && phaseTime > 0.5 ? touchTime + dt : 0
-        return touchTime > 0.3
-    }
-
-    function takeOffStep(dt: number) {
-        thrust = Math.min(thrust + TAKE_OFF_RAMP * dt, THRUST_LIMIT)
-        liftTime = thrust > 30 && height > 8 && climb > 12 ? liftTime + dt : 0
-        if (liftTime > 0.1) {
-            floatAt(thrust)
-            enter(Phase.Flying)
-        } else if (phaseTime > 6) {
-            stop()
-            problem = AirbitProblem.CannotTakeOff
-        }
-    }
-
-    function holdClimb(wantedClimb: number, dt: number) {
-        const error = wantedClimb - climb
-        const wanted = hover + climbSum + error * CLIMB_P
-        // Do not keep adding while the thrust is at its limit.
-        if ((wanted < THRUST_LIMIT || error < 0) && (wanted > TAKE_OFF_START || error > 0)) {
-            climbSum += error * CLIMB_I * dt
-        }
-        thrust = Math.constrain(wanted, TAKE_OFF_START, THRUST_LIMIT)
+    // Slowly takes thrust away, with the accelerometer softening the descent.
+    function landStep(dt: number) {
+        landingTime += dt
+        const softened = hover * (1 - landingTime * LANDING_DECAY) + (-LANDING_SPEED - climb) * LANDING_DAMPING
+        // The guessed speed can be wrong, so softening must never be able to lift the drone.
+        thrust = Math.constrain(softened, hover * LANDING_FLOOR, hover * (LANDING_CEILING - landingTime * LANDING_CEILING_DECAY))
+        // The drone is carried by more than its thrust: by the ground.
+        const standing = lift - push / (hover * hover) > STANDING_LIFT
+        standingTime = standing ? standingTime + dt : 0
+        if (standingTime > 0.3 || landingTime > LANDING_LIMIT) stop()
     }
 
     function approach(value: number, target: number, most: number): number {

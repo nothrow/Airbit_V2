@@ -32,10 +32,8 @@ enum AirbitMotor {
 
 /** What the drone can measure. */
 enum AirbitMeasurement {
-    //% block="height (cm)"
-    Height,
-    //% block="climbing speed (cm/s)"
-    Climb,
+    //% block="thrust (\\%)"
+    Thrust,
     //% block="tilt forward (°)"
     TiltForward,
     //% block="tilt right (°)"
@@ -62,8 +60,6 @@ enum AirbitProblem {
     GyroNotFound = 2,
     //% block="motors not found"
     MotorsNotFound = 3,
-    //% block="barometer not found"
-    NoBarometer = 4,
     //% block="moved while preparing"
     Moved = 5,
     //% block="not standing level"
@@ -72,8 +68,6 @@ enum AirbitProblem {
     BatteryLow = 7,
     //% block="flipped over"
     Flipped = 8,
-    //% block="cannot take off"
-    CannotTakeOff = 9,
     //% block="pilot was blocked"
     Blocked = 10,
     //% block="program went silent"
@@ -87,7 +81,7 @@ enum AirbitProblem {
  * your program only says what to do.
  */
 //% color=#0078D7 icon="\uf0fb" block="Air:bit" weight=95
-//% groups='["Fly", "Move", "Measure", "Battery", "Status", "Thrust", "Safety"]'
+//% groups='["Fly", "Move", "Measure", "Battery", "Status", "Test", "Safety"]'
 namespace airbit {
 
     // ------------------------------------------------------------ Fly
@@ -104,28 +98,30 @@ namespace airbit {
     }
 
     /**
-     * Take off and stay at a height above the floor. The program continues right away.
-     * @param height how high to fly in centimeters, eg: 50
+     * Set the power of all motors. The pilot keeps the drone level, but not at one height:
+     * the drone lifts at about 50 to 60 percent, goes up with more and down with less.
+     * Starts the motors when they are off, 0 stops them. The program continues right away.
+     * @param percent motor power from 0 to 100, eg: 30
      */
-    //% blockId=airbit_take_off block="take off to height %height cm"
-    //% height.min=20 height.max=150 height.defl=50
+    //% blockId=airbit_set_thrust block="set thrust to %percent \\%"
+    //% percent.min=0 percent.max=100 percent.defl=30
     //% group="Fly" weight=90
-    export function takeOff(height: number): void {
+    export function setThrust(percent: number): void {
         airbitPilot.commandReceived()
-        airbitPilot.takeOff(height)
+        airbitPilot.setThrust(percent)
         airbitPilot.breathe()
     }
 
     /**
-     * Fly higher, or lower with a negative number. The program continues right away.
-     * @param change how much higher in centimeters, eg: 10
+     * Add thrust, or take some away with a negative number. The program continues right away.
+     * @param change how much to add in percent, eg: 5
      */
-    //% blockId=airbit_change_height block="change height by %change cm"
-    //% change.min=-50 change.max=50 change.defl=10
+    //% blockId=airbit_change_thrust block="change thrust by %change \\%"
+    //% change.min=-20 change.max=20 change.defl=5
     //% group="Fly" weight=80
-    export function changeHeight(change: number): void {
+    export function changeThrust(change: number): void {
         airbitPilot.commandReceived()
-        airbitPilot.changeHeight(change)
+        airbitPilot.changeThrust(change)
         airbitPilot.breathe()
     }
 
@@ -152,7 +148,7 @@ namespace airbit {
     }
 
     /**
-     * Wait until the drone has taken off, reached its height, finished turning or landed.
+     * Wait until the drone has reached its thrust, finished turning or landed.
      * Stops waiting after the given time or when there is a problem.
      * @param seconds the longest time to wait, eg: 5
      */
@@ -216,8 +212,8 @@ namespace airbit {
     // ------------------------------------------------------------ Measure
 
     /**
-     * The last value the pilot measured. Height is above the place of take-off,
-     * turning is counted from the moment the drone was prepared.
+     * The last value the pilot measured. Turning is counted
+     from the moment the drone was prepared.
      * @param what what to measure
      */
     //% blockId=airbit_measure block="drone %what"
@@ -225,8 +221,7 @@ namespace airbit {
     export function measure(what: AirbitMeasurement): number {
         airbitPilot.breathe()
         switch (what) {
-            case AirbitMeasurement.Height: return Math.round(airbitPilot.height)
-            case AirbitMeasurement.Climb: return Math.round(airbitPilot.climb)
+            case AirbitMeasurement.Thrust: return Math.round(airbitPilot.thrust)
             case AirbitMeasurement.TiltForward: return Math.round(airbitPilot.forward)
             case AirbitMeasurement.TiltRight: return Math.round(airbitPilot.right)
             case AirbitMeasurement.Turned: return Math.round(airbitPilot.turned)
@@ -251,7 +246,7 @@ namespace airbit {
     }
 
     /**
-     * True when the battery should be charged. The drone will not take off with a low battery.
+     * True when the battery should be charged. The drone will not start its motors with a low battery.
      */
     //% blockId=airbit_battery_low block="battery is low"
     //% group="Battery" weight=90
@@ -286,7 +281,7 @@ namespace airbit {
     }
 
     /**
-     * True when the drone is prepared and can take off or is flying.
+     * True when the drone is prepared and can start, or is flying.
      */
     //% blockId=airbit_is_ready block="drone is ready"
     //% group="Status" weight=90
@@ -296,7 +291,7 @@ namespace airbit {
     }
 
     /**
-     * True from take-off until the motors stop.
+     * True from the moment thrust is set until the motors stop, even if the drone still stands on the ground.
      */
     //% blockId=airbit_is_flying block="drone is flying"
     //% group="Status" weight=80
@@ -306,7 +301,7 @@ namespace airbit {
     }
 
     /**
-     * Check what went wrong last. Forgotten after the next successful prepare or take-off.
+     * Check what went wrong last. Forgotten after the next successful prepare or start.
      * @param problem the problem to check for
      */
     //% blockId=airbit_problem_is block="last problem is %problem"
@@ -329,27 +324,13 @@ namespace airbit {
     // ------------------------------------------------------------ Advanced
 
     /**
-     * Fly with a fixed motor power instead of a fixed height. The pilot still keeps the drone level.
-     * Around 50 to 60 percent lifts the drone, 0 stops the motors.
-     * @param percent motor power from 0 to 100, eg: 30
-     */
-    //% blockId=airbit_set_thrust block="set thrust to %percent \\%"
-    //% percent.min=0 percent.max=100 percent.defl=30
-    //% group="Thrust" weight=100 advanced=true
-    export function setThrust(percent: number): void {
-        airbitPilot.commandReceived()
-        airbitPilot.setThrust(percent)
-        airbitPilot.breathe()
-    }
-
-    /**
      * Spin one motor to test it. Works only on the ground, and the pilot does not keep balance.
      * @param motor which motor
      * @param percent motor power from 0 to 100, eg: 10
      */
     //% blockId=airbit_test_motor block="test motor %motor at %percent \\%"
     //% percent.min=0 percent.max=100 percent.defl=10
-    //% group="Thrust" weight=90 advanced=true
+    //% group="Test" weight=90 advanced=true
     export function testMotor(motor: AirbitMotor, percent: number): void {
         airbitPilot.commandReceived()
         airbitPilot.testMotor(motor, percent)
@@ -357,20 +338,21 @@ namespace airbit {
     }
 
     /**
-     * The drone will not try to fly higher than this. It is 150 cm unless you change it.
-     * @param height the highest allowed height in centimeters, eg: 150
+     * The drone will never use more thrust than this. It is 80 percent unless you change it.
+     * @param percent the highest allowed thrust, eg: 80
      */
-    //% blockId=airbit_set_max_height block="set highest height to %height cm"
-    //% height.min=20 height.max=500 height.defl=150
+    //% blockId=airbit_max_thrust block="set highest thrust to %percent \\%"
+    //% percent.min=0 percent.max=100 percent.defl=80
     //% group="Safety" weight=100 advanced=true
-    export function setMaxHeight(height: number): void {
-        airbitPilot.setMaxHeight(height)
+    export function setMaxThrust(percent: number): void {
+        airbitPilot.setMaxThrust(percent)
         airbitPilot.breathe()
     }
 
     /**
      * Stop the motors when the program has not told the drone anything for a while.
      * Every block that gives the drone an order counts, blocks that only ask do not.
+     * Even without this block, the drone lands by itself after 10 seconds without orders.
      * @param seconds how long to wait, 0 turns this off, eg: 2
      */
     //% blockId=airbit_stop_when_silent block="stop motors after %seconds s without orders"

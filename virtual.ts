@@ -5,7 +5,6 @@
 namespace airbitVirtual {
     const HOVER_SPEED = 140         // motor speed 0..255 at which the drone floats
     const GRAVITY = 981             // cm/s²
-    const GROUND_PRESSURE = 101325
 
     let motors = [0, 0, 0, 0]
     let lastTime = -1
@@ -66,10 +65,6 @@ namespace airbitVirtual {
             -forwardRate * 131,
             rightRate * 131,
             -turnRate * 131)
-    }
-
-    export function pressure(): number {
-        return GROUND_PRESSURE - height * 0.12
     }
 
     export function battery(): number {
