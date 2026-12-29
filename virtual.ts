@@ -67,6 +67,10 @@ namespace airbitVirtual {
             -turnRate * 131)
     }
 
+    export function pressure(): number {
+        return 101325 - height * 0.12
+    }
+
     export function battery(): number {
         return charge
     }

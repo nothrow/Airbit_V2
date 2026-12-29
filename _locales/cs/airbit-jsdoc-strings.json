@@ -7,7 +7,7 @@
     "airbit.changeThrust|param|change": "kolik procent přidat",
     "airbit.land": "Pomalu klesne a na zemi vypne motory. Program hned pokračuje.",
     "airbit.stopMotors": "Okamžitě vypne všechny motory. Letící dron spadne!",
-    "airbit.waitUntilDone": "Počká, až dron dosáhne nastaveného tahu, dotočí se nebo přistane. Po dané době nebo při problému přestane čekat.",
+    "airbit.waitUntilDone": "Počká, až dron dosáhne nastaveného tahu nebo výšky, dotočí se nebo přistane. Po dané době nebo při problému přestane čekat.",
     "airbit.waitUntilDone|param|seconds": "jak dlouho nejvýš čekat, v sekundách",
     "airbit.tilt": "Nakloní se na jednu stranu. Dron tím směrem letí, dokud ho zase nenarovnáš.",
     "airbit.tilt|param|direction": "na kterou stranu se naklonit",
@@ -16,7 +16,7 @@
     "airbit.turn": "Otočí se na místě. Program hned pokračuje.",
     "airbit.turn|param|direction": "na kterou stranu se otočit",
     "airbit.turn|param|angle": "o kolik stupňů",
-    "airbit.measure": "Poslední hodnota, kterou pilot změřil. Otočení se počítá od přípravy dronu.",
+    "airbit.measure": "Poslední hodnota, kterou pilot změřil. Výška a tlak jsou bez barometru 0. Otočení se počítá od přípravy dronu.",
     "airbit.measure|param|what": "co změřit",
     "airbit.batteryPercent": "Jak je baterie nabitá, od 0 do 100. Když motory běží, číslo klesne a po přistání se zase zvedne.",
     "airbit.isBatteryLow": "Platí, když je potřeba baterii nabít. Se slabou baterií dron motory nespustí.",
@@ -34,5 +34,11 @@
     "airbit.setMaxThrust": "Větší tah dron nikdy nepoužije. Když to nezměníš, je to 80 procent.",
     "airbit.setMaxThrust|param|percent": "nejvyšší povolený tah",
     "airbit.stopWhenSilent": "Vypne motory, když program dronu chvíli nic nepřikáže. Počítají se bloky, které dávají příkaz, ne ty, které se jen ptají. I bez tohoto bloku dron po 10 sekundách bez příkazu sám přistane.",
-    "airbit.stopWhenSilent|param|seconds": "jak dlouho čekat, 0 tuhle ochranu vypne"
+    "airbit.stopWhenSilent|param|seconds": "jak dlouho čekat, 0 tuhle ochranu vypne",
+    "airbit.takeOff": "Vzlétne a zůstane v dané výšce nad zemí. Když už letí, doletí do ní. Potřebuje barometr BMP280 nebo BME280 připojený k dronu. Program hned pokračuje.",
+    "airbit.takeOff|param|height": "jak vysoko letět, v centimetrech",
+    "airbit.changeHeight": "Vyletí výš, nebo se záporným číslem níž, a zůstane tam. 0 zůstane v této výšce. Potřebuje barometr. Program hned pokračuje.",
+    "airbit.changeHeight|param|change": "o kolik centimetrů výš",
+    "airbit.setMaxHeight": "Výš bloky pro výšku dron nepošlou. Když to nezměníš, je to 150 cm. Létání na tah to neomezuje.",
+    "airbit.setMaxHeight|param|height": "nejvyšší povolená výška v centimetrech"
 }

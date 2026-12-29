@@ -34,6 +34,10 @@ enum AirbitMotor {
 enum AirbitMeasurement {
     //% block="thrust (\\%)"
     Thrust,
+    //% block="height (cm)"
+    Height,
+    //% block="air pressure (Pa)"
+    Pressure,
     //% block="tilt forward (°)"
     TiltForward,
     //% block="tilt right (°)"
@@ -60,6 +64,8 @@ enum AirbitProblem {
     GyroNotFound = 2,
     //% block="motors not found"
     MotorsNotFound = 3,
+    //% block="barometer not found"
+    NoBarometer = 4,
     //% block="moved while preparing"
     Moved = 5,
     //% block="not standing level"
@@ -68,6 +74,8 @@ enum AirbitProblem {
     BatteryLow = 7,
     //% block="flipped over"
     Flipped = 8,
+    //% block="cannot take off"
+    CannotTakeOff = 9,
     //% block="pilot was blocked"
     Blocked = 10,
     //% block="program went silent"
@@ -81,7 +89,7 @@ enum AirbitProblem {
  * your program only says what to do.
  */
 //% color=#0078D7 icon="\uf0fb" block="Air:bit" weight=95
-//% groups='["Fly", "Move", "Measure", "Battery", "Status", "Test", "Safety"]'
+//% groups='["Fly", "Height sensor", "Move", "Measure", "Battery", "Status", "Test", "Safety"]'
 namespace airbit {
 
     // ------------------------------------------------------------ Fly
@@ -148,7 +156,7 @@ namespace airbit {
     }
 
     /**
-     * Wait until the drone has reached its thrust, finished turning or landed.
+     * Wait until the drone has reached its thrust or height, finished turning or landed.
      * Stops waiting after the given time or when there is a problem.
      * @param seconds the longest time to wait, eg: 5
      */
@@ -161,6 +169,49 @@ namespace airbit {
             airbitPilot.commandReceived()
             basic.pause(20)
         } while (!airbitPilot.isDone() && control.millis() - start < seconds * 1000)
+    }
+
+    // ------------------------------------------------------------ Height sensor
+
+    /**
+     * Take off and stay at a height above the floor, or go to that height when already flying.
+     * Needs a BMP280 or BME280 barometer connected to the drone. The program continues right away.
+     * @param height how high to fly in centimeters, eg: 80
+     */
+    //% blockId=airbit_take_off block="take off to %height cm"
+    //% height.min=20 height.max=150 height.defl=80
+    //% group="Height sensor" weight=100
+    export function takeOff(height: number): void {
+        airbitPilot.commandReceived()
+        airbitPilot.takeOff(height)
+        airbitPilot.breathe()
+    }
+
+    /**
+     * Fly higher, or lower with a negative number, and stay there. 0 stays at this height.
+     * Needs a barometer. The program continues right away.
+     * @param change how much higher in centimeters, eg: 20
+     */
+    //% blockId=airbit_change_height block="change height by %change cm"
+    //% change.min=-50 change.max=50 change.defl=20
+    //% group="Height sensor" weight=90
+    export function changeHeight(change: number): void {
+        airbitPilot.commandReceived()
+        airbitPilot.changeHeight(change)
+        airbitPilot.breathe()
+    }
+
+    /**
+     * The height blocks will not aim higher than this. It is 150 cm unless you change it.
+     * Flying by thrust is not limited.
+     * @param height the highest allowed height in centimeters, eg: 150
+     */
+    //% blockId=airbit_max_height block="set highest height to %height cm"
+    //% height.min=20 height.max=500 height.defl=150
+    //% group="Height sensor" weight=80 advanced=true
+    export function setMaxHeight(height: number): void {
+        airbitPilot.setMaxHeight(height)
+        airbitPilot.breathe()
     }
 
     // ------------------------------------------------------------ Move
@@ -212,7 +263,7 @@ namespace airbit {
     // ------------------------------------------------------------ Measure
 
     /**
-     * The last value the pilot measured. Turning is counted
+     * The last value the pilot measured. Height and pressure are 0 without a barometer. Turning is counted
      from the moment the drone was prepared.
      * @param what what to measure
      */
@@ -222,6 +273,8 @@ namespace airbit {
         airbitPilot.breathe()
         switch (what) {
             case AirbitMeasurement.Thrust: return Math.round(airbitPilot.thrust)
+            case AirbitMeasurement.Height: return Math.round(airbitPilot.height)
+            case AirbitMeasurement.Pressure: return Math.round(airbitPilot.pressure)
             case AirbitMeasurement.TiltForward: return Math.round(airbitPilot.forward)
             case AirbitMeasurement.TiltRight: return Math.round(airbitPilot.right)
             case AirbitMeasurement.Turned: return Math.round(airbitPilot.turned)

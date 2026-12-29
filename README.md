@@ -7,7 +7,8 @@ Blocks for the **Air:bit 2** drone by MakeKit, with a micro:bit **V2** on board.
 There is a **pilot** inside the drone. The pilot keeps it level, many times per second.
 Your program does not balance the drone, it only tells the pilot what to do.
 
-**The pilot cannot see the height.** The board has nothing to measure it with. You decide the *thrust*:
+**The pilot cannot see the height.** The board has nothing to measure it with, unless you
+[add a sensor](#height-sensor). You decide the *thrust*:
 the drone lifts at about 50 to 60 %, goes up with more and down with less. A person has to watch it
 all the time and correct the thrust, so flying needs a remote control: a second micro:bit.
 
@@ -114,6 +115,45 @@ basic.forever(function () {
 * **The extension never uses the radio, buttons or sound**, and it uses the screen only after
   `show status on screen`. The remote control above is all in your program.
 
+## Height sensor
+
+With a **BMP280** or **BME280** barometer, the pilot can hold a height by itself and lands more softly.
+Everything else works the same with and without it.
+
+Disconnect the battery and USB, then connect the module to the big contacts of the drone's micro:bit:
+
+| Module | micro:bit |
+| --- | --- |
+| VCC | 3V, **never the battery**: the chip survives only 3.6 V |
+| GND | GND |
+| SDA | P2 |
+| SCL | P1 |
+| CSB, if there is one | 3V |
+| SDO, if there is one | GND |
+
+Leave P0 alone, it measures the battery. Put the module in the middle of the drone, away from the
+propellers, and cover it loosely with a piece of foam against wind and light.
+
+Test it **without propellers**. This shows the air pressure in pascals, usually between 90000 and 105000.
+0 means that the sensor does not answer. Lift the drone by 1 meter and the number drops by about 12.
+
+```blocks
+airbit.prepare()
+basic.forever(function () {
+    basic.showNumber(airbit.measure(AirbitMeasurement.Pressure))
+})
+```
+
+Then you can use `take off to` and `change height by`. In the program for the drone above, replace
+`set thrust to 40 %` with `take off to 80 cm`, and `change thrust by 2 %` with `change height by 10 cm`
+(and -2 % with -10 cm).
+
+* `change height by 0 cm` means "stay at this height". `set thrust` goes back to flying by thrust.
+* Expect the height to wander by 10 to 30 cm. Wind from the propellers, opened doors and a warming sensor
+  all change the pressure.
+* The drone still drifts to the sides, so keep the remote control in your hand.
+* If the sensor stops answering, the drone lands without it.
+
 ## Loops
 
 Loops without a pause are fine as long as they contain an Air:bit block, because every
@@ -147,10 +187,12 @@ The motors then keep their last speed. If it ends, the pilot sees that it was bl
 | 1 | drone not prepared | use `prepare drone` first |
 | 2 | gyro not found | tighten the 5 screws under the micro:bit |
 | 3 | motors not found | tighten the screws, use the battery and not only USB |
+| 4 | barometer not found | the height blocks need a [sensor](#height-sensor), check its wires |
 | 5 | moved while preparing | leave the drone still |
 | 6 | not standing level | find a level floor |
 | 7 | battery low | charge it |
 | 8 | flipped over | check the propellers, then `prepare drone` |
+| 9 | cannot take off | charge the battery, check that the propellers are on the right motors |
 | 10 | pilot was blocked | add a pause to your loops, or check the screws |
 | 11 | program went silent | no order came for too long, so the drone stopped or landed |
 | 12 | only possible on the ground | land before `test motor` |
@@ -170,7 +212,7 @@ the wires and stop the motors, at most three times. Extensions cannot shorten th
 ## Advanced blocks
 
 * `test motor` spins one motor on the ground. Good for checking a new motor. Take the propellers off.
-* `set highest thrust`, `stop motors after … without orders`, `battery voltage`.
+* `set highest thrust`, `set highest height`, `stop motors after … without orders`, `battery voltage`.
 
 ## Development
 
@@ -185,7 +227,7 @@ npm run simulator
 | --- | --- |
 | `airbit.ts` | the blocks |
 | `pilot.ts` | balance, thrust, landing, protection |
-| `hardware.ts` | I2C chips and battery |
+| `hardware.ts` | I2C chips, the optional barometer and battery |
 | `virtual.ts` | the drone in the MakeCode simulator |
 | `screen.ts` | status on the screen |
 

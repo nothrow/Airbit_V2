@@ -57,5 +57,13 @@
     "{id:group}Battery": "Baterie",
     "{id:group}Status": "Stav",
     "{id:group}Test": "Zkouška",
-    "{id:group}Safety": "Bezpečnost"
+    "{id:group}Safety": "Bezpečnost",
+    "airbit.takeOff|block": "vzlétni do výšky %height cm",
+    "airbit.changeHeight|block": "změň výšku o %change cm",
+    "airbit.setMaxHeight|block": "nastav nejvyšší výšku na %height cm",
+    "AirbitMeasurement.Height|block": "výška (cm)",
+    "AirbitMeasurement.Pressure|block": "tlak vzduchu (Pa)",
+    "AirbitProblem.NoBarometer|block": "barometr neodpovídá",
+    "AirbitProblem.CannotTakeOff|block": "dron nemůže vzlétnout",
+    "{id:group}Height sensor": "Výška s čidlem"
 }

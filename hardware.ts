@@ -1,7 +1,7 @@
 /**
  * Talks to the chips on the Air:bit 2 board. Internal: use the blocks in `airbit` instead.
  *
- * Nothing here pauses, except `startMotion`, which only `prepare` calls.
+ * Nothing here pauses, except `startMotion` and `startBarometer`, which only `prepare` calls.
  * Every function reports a failed transfer. A chip that does not answer fails within a
  * millisecond, but a bus whose wires are held low can block inside the micro:bit's own
  * I2C driver for about 10 seconds. That limit cannot be changed from an extension, so after
@@ -10,6 +10,9 @@
 namespace airbitHardware {
     const MOTOR_CHIP = 98           // PCA9633
     const MOTION_CHIP = 104         // MPU-6500, or ICM-20602 with the same registers
+
+    // Optional, not a part of the Air:bit 2 board.
+    const BAROMETERS = [118, 119]   // BMP280 or BME280, the address depends on its SDO pin
 
     const MOTOR_OUTPUT_MODE = 5     // not inverted, totem pole
     const MOTOR_SPEEDS = 0xA2       // first speed register + auto-increment
@@ -135,6 +138,67 @@ namespace airbitHardware {
         gyroX = gx
         gyroY = gy
         gyroZ = gz
+    }
+
+    // ------------------------------------------------------------ Barometer
+
+    const PRESSURE_DATA = pins.createBufferFromArray([0xF7])
+    let barometer = 0                       // address
+    let factory: number[] = []              // T1..T3, P1..P9 of this very chip
+
+    export function startBarometer(): boolean {
+        if (simulated) return true
+        for (const address of BAROMETERS) {
+            if (startBarometerAt(address)) {
+                barometer = address
+                return true
+            }
+        }
+        return false
+    }
+
+    function startBarometerAt(address: number): boolean {
+        if (!send(address, [0xE0, 0xB6])) return false          // reset
+        basic.pause(5)
+        if (!send(address, [0xD0], true)) return false          // who are you?
+        const id = read(address, 1)[0]
+        if (id != 0x58 && id != 0x60) return false              // BMP280, BME280
+        if (!send(address, [0x88], true)) return false
+        const data = read(address, 24)
+        factory = []
+        for (let i = 0; i < 12; i++) {
+            // The first temperature and the first pressure value have no sign.
+            factory.push(data.getNumber(i == 0 || i == 3 ? NumberFormat.UInt16LE : NumberFormat.Int16LE, i * 2))
+        }
+        if (factory[0] == 0 || factory[3] == 0) return false
+        // No filter, the pilot has its own. Measure all the time, each measurement takes 23 ms.
+        if (!send(address, [0xF5, 0]) || !send(address, [0xF4, 0x33])) return false
+        basic.pause(50)
+        return true
+    }
+
+    /** The latest pressure in pascals, or 0 when the reading failed. */
+    export function readPressure(): number {
+        if (simulated) return airbitVirtual.pressure()
+        if (!write(barometer, PRESSURE_DATA, true)) return 0
+        const data = read(barometer, 6)
+        const rawPressure = data[0] * 4096 + data[1] * 16 + (data[2] >> 4)
+        const rawTemperature = data[3] * 4096 + data[4] * 16 + (data[5] >> 4)
+        // 0 is a failed read, 0x80000 means that the chip has not measured anything.
+        if (rawPressure == 0 || rawPressure == 0x80000) return 0
+        return toPascals(rawPressure, rawTemperature, factory)
+    }
+
+    // The conversion from the BMP280 datasheet.
+    export function toPascals(rawPressure: number, rawTemperature: number, f: number[]): number {
+        const t = rawTemperature / 131072 - f[0] / 8192
+        const fine = (rawTemperature / 16384 - f[0] / 1024) * f[1] + t * t * f[2]
+        const a = fine / 2 - 64000
+        const b = (a * a * f[8] / 32768 + a * f[7] * 2) / 4 + f[6] * 65536
+        const c = (1 + (f[5] * a * a / 524288 + f[4] * a) / 524288 / 32768) * f[3]
+        if (c == 0) return 0
+        const p = (1048576 - rawPressure - b / 4096) * 6250 / c
+        return p + (f[11] * p * p / 2147483648 + p * f[10] / 32768 + f[9]) / 16
     }
 
     // ------------------------------------------------------------ Battery

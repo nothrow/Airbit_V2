@@ -1,6 +1,6 @@
 {
     "name": "airbit",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "description": "Fly the Air:bit 2 drone with simple blocks. For micro:bit V2.",
     "dependencies": {
         "core": "*",

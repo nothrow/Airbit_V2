@@ -23,17 +23,25 @@ Math.constrain ??= (v, lo, hi) => Math.min(Math.max(v, lo), hi)
 
 class Buf extends Uint8Array {
     getNumber(format, at) {
-        if (format !== 'Int16BE') throw new Error(format)
-        return (this[at] << 8 | this[at + 1]) << 16 >> 16
+        if (format === 'Int16BE') return (this[at] << 8 | this[at + 1]) << 16 >> 16
+        const value = this[at] | this[at + 1] << 8
+        if (format === 'UInt16LE') return value
+        if (format === 'Int16LE') return value << 16 >> 16
+        throw new Error(format)
     }
 }
+
+// The example chip from the BMP280 datasheet.
+export const FACTORY = [27504, 26435, -1000, 36477, -10685, 3024, 2855, 140, -7, 15500, -14600, 6000]
 
 export function createDrone(options = {}) {
     const w = {
         time: 0, seed: 1, motors: [0, 0, 0, 0], thrust: [0, 0, 0, 0],
         h: 0, v: 0, f: 0, r: 0, y: 0, fr: 0, rr: 0, yr: 0,
         lag: 0.06, agility: 1, vibration: 0.3, accError: 0, voltage: 4000, hoverAt: 140, bias: [40, -60, 25],
-        gyro: true, pca: true, stuckUntil: 0, stuckMs: 0, connects: 0,
+        gyro: true, pca: true,
+        // An optional barometer: address, chip id, noise in Pa, push of the propellers' wind near the ground in Pa.
+        baro: 0, baroId: 0x58, pressureNoise: 1.5, wash: 0, weather: 101000, stuckUntil: 0, stuckMs: 0, connects: 0,
         writes: 0, lastWrite: 0, maxGap: 0, onFloor: true, shake: 0,
         lights: new Set(), cleared: 0, simulator: false, ...options
     }
@@ -99,11 +107,11 @@ export function createDrone(options = {}) {
     // ---- chips
     const alive = { 98: () => w.pca, 104: () => w.gyro }
     const pcaRegisters = new Uint8Array(16)
-    let reg = {}
+    let reg = {}, measures = false, sampledAt = -1, sample = 0x80000
     function bus(chip, bytes) {
         advance((bytes + 1) * 0.09 + 0.05)
         if (w.time < w.stuckUntil) { advance(w.stuckMs); return false }
-        return !!alive[chip]?.()
+        return chip === w.baro || !!alive[chip]?.()
     }
     const word = (out, at, v) => {
         v = Math.max(-32768, Math.min(32767, Math.round(v))) & 0xFFFF
@@ -127,7 +135,11 @@ export function createDrone(options = {}) {
                     w.maxGap = Math.max(w.maxGap, w.time - w.lastWrite)
                     w.lastWrite = w.time
                 }
-            } else if (chip === 104) reg[104] = data[0]
+            } else {
+                reg[chip] = data[0]
+                if (chip === w.baro && data[0] === 0xE0) { measures = false; sample = 0x80000 }
+                if (chip === w.baro && data[0] === 0xF4) measures = data[1] === 0x33
+            }
             return 0
         },
         i2cReadBuffer(chip, size) {
@@ -143,8 +155,27 @@ export function createDrone(options = {}) {
                 word(out, 10, w.rr * 131 + w.bias[1] + noise() * 20)
                 word(out, 12, -w.yr * 131 + w.bias[2] + noise() * 20)
             }
+            else if (chip === w.baro && reg[chip] === 0xD0) out[0] = w.baroId
+            else if (chip === w.baro && reg[chip] === 0x88) FACTORY.forEach((v, i) => { out[i * 2] = v & 255; out[i * 2 + 1] = v >> 8 & 255 })
+            else if (chip === w.baro && reg[chip] === 0xF7) {
+                if (measures && w.time - sampledAt >= 23) {
+                    sampledAt = w.time
+                    const wind = w.h < 30 ? w.wash * w.thrust[0] : 0
+                    sample = rawPressure(w.weather - w.h / 8.4 + wind + noise() * w.pressureNoise)
+                }
+                out.set([sample >> 12, sample >> 4 & 255, (sample & 15) << 4, 519888 >> 12, 519888 >> 4 & 255, (519888 & 15) << 4])
+            }
             return out
         }
+    }
+    // Inverts the datasheet formula by bisection. A higher raw value is a lower pressure.
+    function rawPressure(pascals) {
+        let lo = 0, hi = 0xFFFFF
+        while (hi - lo > 1) {
+            const mid = (lo + hi) >> 1
+            if (api.airbitHardware.toPascals(mid, 519888, FACTORY) > pascals) lo = mid; else hi = mid
+        }
+        return lo
     }
     const cost = () => { w.time += 0.005 }       // reading the clock takes a few µs
     const control = {
@@ -156,7 +187,7 @@ export function createDrone(options = {}) {
     const led = { plot: (x, y) => w.lights.add(`${x},${y}`), unplot: (x, y) => w.lights.delete(`${x},${y}`) }
     const i2crr = { simulator: w.simulator, setI2CPins: () => { w.connects++ } }
     const enums = 'AirbitDirection,AirbitTurn,AirbitMotor,AirbitMeasurement,AirbitProblem'
-    const names = { pins, control, basic, led, i2crr, DigitalPin: { P1: 1, P2: 2 }, AnalogPin: { P0: 0 }, NumberFormat: { Int16BE: 'Int16BE' } }
+    const names = { pins, control, basic, led, i2crr, DigitalPin: { P1: 1, P2: 2 }, AnalogPin: { P0: 0 }, NumberFormat: { Int16BE: 'Int16BE', Int16LE: 'Int16LE', UInt16LE: 'UInt16LE' } }
     const api = new Function(...Object.keys(names), `${code}; return { airbit, airbitPilot, airbitHardware, airbitScreen, ${enums} }`)(...Object.values(names))
     return { w, ...api, pause, advance }
 }

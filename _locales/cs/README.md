@@ -7,7 +7,8 @@ Bloky pro dron **Air:bit 2** od MakeKit s micro:bitem **V2**.
 V dronu sedí **pilot**. Mnohokrát za sekundu hlídá, aby byl dron rovně.
 Tvůj program rovnováhu neřeší, jen pilotovi říká, co má dělat.
 
-**Pilot nevidí výšku.** Deska ji nemá čím měřit. Ty určuješ *tah*: dron se zvedne asi při 50 až 60 %,
+**Pilot nevidí výšku.** Deska ji nemá čím měřit, pokud k ní
+[nepřidáš čidlo](#výška-s-čidlem). Ty určuješ *tah*: dron se zvedne asi při 50 až 60 %,
 s větším tahem stoupá a s menším klesá. Někdo ho musí pořád sledovat a tah upravovat, takže k létání
 potřebuješ dálkové ovládání: druhý micro:bit.
 
@@ -114,6 +115,45 @@ basic.forever(function () {
 * **Rozšíření nikdy nepoužívá rádio, tlačítka ani zvuk** a displej jen po bloku
   `zobrazuj stav na displeji`. Dálkové ovládání nahoře je celé ve tvém programu.
 
+## Výška s čidlem
+
+S barometrem **BMP280** nebo **BME280** drží pilot výšku sám a měkčeji přistává.
+Všechno ostatní funguje s čidlem i bez něj stejně.
+
+Odpoj baterii i USB a připoj modul k velkým ploškám micro:bitu v dronu:
+
+| Modul | micro:bit |
+| --- | --- |
+| VCC | 3V, **nikdy ne na baterii**: čip snese jen 3,6 V |
+| GND | GND |
+| SDA | P2 |
+| SCL | P1 |
+| CSB, pokud ho má | 3V |
+| SDO, pokud ho má | GND |
+
+P0 nech být, měří se na něm baterie. Modul dej doprostřed dronu, dál od vrtulí, a volně ho přikryj
+kouskem molitanu proti větru a světlu.
+
+Vyzkoušej ho **bez vrtulí**. Tenhle program ukazuje tlak vzduchu v pascalech, obvykle mezi 90000 a 105000.
+0 znamená, že čidlo neodpovídá. Když dron zvedneš o 1 metr, číslo klesne asi o 12.
+
+```blocks
+airbit.prepare()
+basic.forever(function () {
+    basic.showNumber(airbit.measure(AirbitMeasurement.Pressure))
+})
+```
+
+Potom můžeš používat `vzlétni do výšky` a `změň výšku o`. V programu pro dron nahoře vyměň
+`nastav tah na 40 %` za `vzlétni do výšky 80 cm` a `změň tah o 2 %` za `změň výšku o 10 cm`
+(a -2 % za -10 cm).
+
+* `změň výšku o 0 cm` znamená „zůstaň v této výšce“. `nastav tah` se vrátí k létání na tah.
+* Počítej s tím, že výška bude kolísat o 10 až 30 cm. Tlak mění vítr od vrtulí, otevřené dveře
+  i zahřívání čidla.
+* Do stran dron ujíždí pořád, takže měj ovladač v ruce.
+* Když čidlo přestane odpovídat, dron přistane bez něj.
+
 ## Smyčky
 
 Smyčka bez pauzy nevadí, když je v ní nějaký blok Air:bit. Každý z nich totiž pustí pilota
@@ -147,10 +187,12 @@ Motory pak drží poslední rychlost. Když smyčka skončí, pilot pozná, že 
 | 1 | dron není připravený | nejdřív použij `připrav dron` |
 | 2 | gyro neodpovídá | dotáhni 5 šroubků pod micro:bitem |
 | 3 | motory neodpovídají | dotáhni šroubky a připoj baterii, nejen USB |
+| 4 | barometr neodpovídá | bloky pro výšku potřebují [čidlo](#výška-s-čidlem), zkontroluj jeho dráty |
 | 5 | dron se při přípravě hýbal | nech ho v klidu |
 | 6 | dron nestojí rovně | najdi rovnou zem |
 | 7 | slabá baterie | nabij ji |
 | 8 | dron se převrátil | zkontroluj vrtule a pak `připrav dron` |
+| 9 | dron nemůže vzlétnout | nabij baterii a zkontroluj, že jsou vrtule na správných motorech |
 | 10 | pilot byl zablokovaný | přidej do smyček čekání nebo zkontroluj šroubky |
 | 11 | program se odmlčel | příkaz dlouho nepřišel, tak dron vypnul motory nebo přistál |
 | 12 | jde to jen na zemi | před `vyzkoušej motor` přistaň |
@@ -170,6 +212,6 @@ vypnout. Rozšíření tohle čekání zkrátit nemůže. Odpoj baterii.
 ## Pokročilé bloky
 
 * `vyzkoušej motor` roztočí jeden motor na zemi. Hodí se na kontrolu nového motoru. Sundej vrtule.
-* `nastav nejvyšší tah`, `vypni motory po … bez příkazu`, `napětí baterie`.
+* `nastav nejvyšší tah`, `nastav nejvyšší výšku`, `vypni motory po … bez příkazu`, `napětí baterie`.
 
 Informace pro vývojáře jsou v [anglickém README](https://github.com/nothrow/Airbit_V2/blob/master/README.md#development).
